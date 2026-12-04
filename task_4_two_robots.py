@@ -64,11 +64,12 @@ class World:
 
 
 class Robot:
-    def __init__(self, name, priority, route, world, coordinate):
+    def __init__(self, name, priority, route, world, coordinate, battery=None):
         for a, b in zip(route, route[1:]):
             if not world.adjacent(a, b) or not world.free(b):
                 raise ValueError(f"{name}: route step {a} -> {b} is not a safe single step")
         self.name = name
+        self.battery = battery
         self.priority = priority  # lower number = higher priority
         self.route = route
         self.w = world

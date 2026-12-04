@@ -1,12 +1,13 @@
 import argparse
-import numpy as np
 import heapq
 
+import numpy as np
 
-class Warehouse():
+
+class Warehouse:
     # Warehouse represents the current territory, including shelves and obstacles
 
-    def __init__(self, shelves = [7,8,28,34] ,width = 6, height = 7):
+    def __init__(self, shelves=[7, 8, 28, 34], width=6, height=7):
         self.width = width
         self.height = height
         self.shelves = shelves
@@ -43,7 +44,9 @@ class Warehouse():
                     cell = "O"
 
                 # Intended route
-                if pos in intended_route and cell == " ": # do not overwrite obstacles and shelves
+                if (
+                    pos in intended_route and cell == " "
+                ):  # do not overwrite obstacles and shelves
                     cell = "."
 
                 # Travelled route (overrides intended route)
@@ -70,50 +73,48 @@ class Warehouse():
 
         print("\n".join(rows))
 
-    
-
     def get_neighbours(self, pos):
         # get all neighbouring fields that are not occupied
         neighbours = []
-        x = pos % self.width  
-        y = pos // self.width 
+        x = pos % self.width
+        y = pos // self.width
 
-        # Move up  
+        # Move up
         if y > 0:
-            neighbours.append(pos - self.width) 
+            neighbours.append(pos - self.width)
         # Move down
         if y < self.height - 1:
             neighbours.append(pos + self.width)
         # Move left
         if x > 0:
-            neighbours.append(pos -1)
+            neighbours.append(pos - 1)
         # Right
         if x < self.width - 1:
-            neighbours.append(pos+1)
+            neighbours.append(pos + 1)
 
         # Only keep fields that are free
         return [n for n in neighbours if self.is_free(n)]
 
     def add_obstacles(self, obstacles):
-        self.obstacles = [pos for pos in obstacles if pos not in self.shelves] # ibstacles cannot be placed on shelves
+        self.obstacles = [
+            pos for pos in obstacles if pos not in self.shelves
+        ]  # ibstacles cannot be placed on shelves
         for o in self.obstacles:
             self.territory[o] = False
 
     def is_free(self, pos):
         return self.territory[pos]
 
-
-
     def dijkstra(self, start):
         # initialize
         distances = np.ones(self.width * self.height) * np.inf
         distances[start] = 0
-        predecessors = np.ones(self.width * self.height,  dtype=int) * (-1)
+        predecessors = np.ones(self.width * self.height, dtype=int) * (-1)
 
         Q = [(0, start)]
 
         while Q:
-            dist, current = heapq.heappop(Q) # node with smallest distance
+            dist, current = heapq.heappop(Q)  # node with smallest distance
 
             # Skip outdated entries
             if dist > distances[current]:
@@ -128,9 +129,9 @@ class Warehouse():
                     heapq.heappush(Q, (dist_n, n))
 
         return predecessors
-            
 
-class RouteComputing():
+
+class RouteComputing:
     # WMS computing the routes
 
     def __init__(self, shelf_pos=None):
@@ -143,18 +144,21 @@ class RouteComputing():
         # compute all routes from/to all free positions
         self.all_routes = self.compute_all_routes()
 
-
     def get_route(self, start, dest):
         # get specific route from self.all_routes
-        if start not in range(0, len(self.warehouse.territory)) or dest not in range(0, len(self.warehouse.territory)):
-            raise ValueError(f"Start: {start} and Dest: {dest} must be in ragen 0 to {len(self.warehouse.territory)-1}")
+        if start not in range(len(self.warehouse.territory)) or dest not in range(
+            len(self.warehouse.territory)
+        ):
+            raise ValueError(
+                f"Start: {start} and Dest: {dest} must be in ragen 0 to {len(self.warehouse.territory) - 1}"
+            )
         route = self.all_routes[start, dest]
 
         if route is not None:
             return route
 
         raise ValueError(f"No route from {start} to {dest}")
-       
+
     def compute_all_routes(self):
         # initialize
         n_pos = len(self.warehouse.territory)
@@ -164,20 +168,21 @@ class RouteComputing():
             if self.warehouse.is_free(i):
                 predecessors = self.warehouse.dijkstra(i)
 
-                for j in range(len(self.warehouse.territory))  :
+                for j in range(len(self.warehouse.territory)):
                     if not self.warehouse.is_free(j):
                         continue
-                    if i < j: # paths are symmetric
-                        forward, backward = self.get_route_from_predecessors(predecessors, i, j)
+                    if i < j:  # paths are symmetric
+                        forward, backward = self.get_route_from_predecessors(
+                            predecessors, i, j
+                        )
                         all_routes[i][j] = forward
                         all_routes[j][i] = backward
         return all_routes
 
-    def get_route_from_predecessors(self, predecessors , start_idx, dest_idx):
+    def get_route_from_predecessors(self, predecessors, start_idx, dest_idx):
         # retrace route from dest to start
         route = []
         current_idx = dest_idx
-
 
         while current_idx != start_idx:
             route.append(current_idx)
@@ -191,40 +196,41 @@ class RouteComputing():
 def main(start, dest, shelves):
     # initalize planner
     routePlanner = RouteComputing(shelves)
-    route = routePlanner.get_route(start,dest)
+    route = routePlanner.get_route(start, dest)
 
     print(f"\n Route from {route[0]} to {route[-1]}")
-    routePlanner.warehouse.print_state(intended_route = route)
+    routePlanner.warehouse.print_state(intended_route=route)
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
 
     parser.add_argument("--start", type=int)
     parser.add_argument("--dest", type=int)
-    parser.add_argument("--shelves", type=int, nargs="+")   
+    parser.add_argument("--shelves", type=int, nargs="+")
     parser.add_argument("--example", type=int)
-  
+
     args = parser.parse_args()
 
     if args.example is not None:
-        match(args.example):
+        match args.example:
             case 0:
                 start = 6
                 dest = 33
-                shelves = None # default shelves
-            case 1: 
+                shelves = None  # default shelves
+            case 1:
                 start = 6
                 dest = 33
-                shelves = [16, 17, 7 ,8 ,28, 34, 13, 19, 25, 31, 18] 
+                shelves = [16, 17, 7, 8, 28, 34, 13, 19, 25, 31, 18]
             case 2:
                 start = 6
                 dest = 27
-                shelves = [ 7, 8 ,9 ,12, 20, 21, 22, 23, 26, 32] 
+                shelves = [7, 8, 9, 12, 20, 21, 22, 23, 26, 32]
             case _:
                 raise ValueError(f"{args.example} is not a predefined example")
 
-    else: # custom input
-        start = args.start 
+    else:  # custom input
+        start = args.start
         dest = args.dest
         if args.shelves:
             shelves = args.shelves
