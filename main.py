@@ -32,7 +32,7 @@ def create_setup():
         "T3": Task("T3", start=37, goal=40),
         "T4": Task("T4", start=35, goal=29),
     }
-    kb = KnowledgeBase(warehouse, robot_states={}, tasks=tasks)
+    kb = KnowledgeBase(warehouse, tasks)
     return kb, path_database, world, robots
 
 

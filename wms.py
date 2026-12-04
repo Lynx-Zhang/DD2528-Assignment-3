@@ -47,9 +47,9 @@ class Task:
 class KnowledgeBase:
     """Shared data used by the four MAPE-K components."""
 
-    def __init__(self, warehouse_map, robot_states, tasks):
+    def __init__(self, warehouse_map, tasks):
         self.warehouseMap = warehouse_map
-        self.robotStates = robot_states
+        self.robotStates = {}
         self.tasks = tasks
         self.routes = {}
         self.symptoms = []
