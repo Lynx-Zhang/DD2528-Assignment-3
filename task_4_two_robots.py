@@ -225,6 +225,8 @@ class Robot:
         else:
             self.idx += 1
         self.prev, self.pos = self.pos, nxt
+        if self.battery is not None and self.pos != self.prev:
+            self.battery = max(0, self.battery - 1)
         self.trail.append(nxt)
         self.w.log(self.name, f"move {self.prev} -> {nxt} ({self.mode})")
 
