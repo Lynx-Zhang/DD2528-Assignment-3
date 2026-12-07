@@ -1,5 +1,6 @@
 """Run the four-robot WMS setup on the Assignment 3 grid (zero-based cells)."""
 
+from ica import plan_routes
 from task_3_dijsktra import RouteComputing
 from task_4_two_robots import Robot, World
 from wms import WMS, KnowledgeBase, Task
@@ -54,6 +55,7 @@ def ica_planner(robot_states, tasks, path_database):
         ends at the task goal. Include the pickup cell if picked_up is False.
         WMS requires len(route) - 1 to be within the robot's remaining battery.
     """
+    return plan_routes(robot_states, tasks, path_database)
 
 
 def safety_monitor(robot_states, routes, warehouse_map):
