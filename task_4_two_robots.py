@@ -3,7 +3,7 @@ Run: python task_4_two_robots.py [scenario numbers] [--maps]
 """
 
 import argparse
-
+import random
 from task_3_dijsktra import Warehouse
 
 # (dx, dy), same order as in task_3_bug2.py: 0 = left, 1 = down, 2 = right, 3 = up
@@ -13,6 +13,7 @@ MAX_ROUNDS = 80
 NORMAL, BUG2, HOLD, DONE, FAILED = "NORMAL", "BUG2", "HOLD", "DONE", "FAILED"
 STOPPED = (HOLD, DONE, FAILED)  # the robot does not move, so it is a static obstacle
 
+random.seed(0)
 
 class World:
     def __init__(self, shelves, obstacles):
@@ -38,8 +39,39 @@ class World:
     def log(self, who, text):
         print(f"[{self.round:02d}] {who:<5} {text}")
 
+    # independent safety monitor: checks the actual positions of all robots
+    def monitor(self, *robots):
+        if self.collision is not None:
+            return
+
+        # Check whether two robots occupy the same cell
+        for i, r1 in enumerate(robots):
+            for r2 in robots[i + 1:]:
+                if r1.pos == r2.pos:
+                    self.collision = (
+                        f"{r1.name} and {r2.name} are both at {r1.pos}"
+                    )
+
+                # Check whether two robots swapped cells
+                elif (r1.pos == r2.prev and
+                      r2.pos == r1.prev and
+                      r1.pos != r1.prev):
+                    self.collision = (
+                        f"{r1.name} and {r2.name} swapped cells "
+                        f"{r1.prev} <-> {r2.prev} head-on"
+                    )
+
+        # Check whether any robot entered an obstacle
+        for r in robots:
+            if not self.free(r.pos):
+                self.collision = (
+                    f"{r.name} drove into a shelf or obstacle at {r.pos}"
+                )
+
+        if self.collision:
+            self.log("WORLD", f"COLLISION: {self.collision}")
     # independent safety monitor: only looks at where the robots really are
-    def monitor(self, r1, r2):
+    def monitor_two_robots(self, r1, r2):
         if r1.pos == r2.pos:
             self.collision = f"{r1.name} and {r2.name} are both at {r1.pos}"
         elif r1.pos == r2.prev and r2.pos == r1.prev and r1.pos != r1.prev:
@@ -77,18 +109,31 @@ class Robot:
         self.pos = self.prev = route[0]
         self.idx = 0
         self.mode = NORMAL
-        self.other = None
+        self.other = [] # other robots in the warhehouse
         self.inbox = []
         self.intent = None  # (cell, direction) the robot wants to enter this round
         self.go = None  # intent accepted after the safety checks
         self.trail = [route[0]]
-        self.bypassing = None  # robot that holds for us while we drive around it
+        self.bypassing = []  # robots that holds for us while we drive around it
         self.tried_bypass = False
         self.waiting = None
 
-    def send(self, msg):
-        self.w.log(self.name, f"-> {self.other.name}: {msg}")
-        self.other.inbox.append(msg)
+
+    def getStatus(self):
+        return {"position": self.pos , "battery": self.battery}
+
+    def send(self, msg, other_idx_list):
+        # send message to one robot or all robots in the provided list
+        if isinstance(other_idx_list, int):
+            other_idx_list = [other_idx_list]
+        else:
+            other_idx_list = list(other_idx_list)
+
+        
+
+        for other_idx in other_idx_list:
+            self.w.log(self.name, f"-> {self.other[other_idx].name}: {msg}") # send message to robot
+            self.other[other_idx].inbox.append((msg, self.name)) # add message with sender ID to other robots inbox
 
     def wait(self, reason):
         if self.waiting != reason:
@@ -101,24 +146,36 @@ class Robot:
 
     # messages
 
+    def robot_name_to_others_idx(self, robot_name):
+        for idx, o in enumerate(self.other):
+            if o.name == robot_name:
+                return idx
+        return None
+
     def read_inbox(self):
         for msg in self.inbox:
+            msg, from_robot_name = msg
+            other_robot_idx = self.robot_name_to_others_idx(from_robot_name)
+            if other_robot_idx is None:
+                continue
             if msg == "HOLDING":  # the other robot has stopped for us: drive around it
-                self.bypassing = self.other
+                self.bypassing.append(other_robot_idx)
+                #self.bypassing.append(self.other[other_robot_idx])
                 self.tried_bypass = True
                 self.start_bug2("other robot holds")
             elif msg == "PASSED":
                 self.mode = NORMAL
-                self.w.log(self.name, f"{self.other.name} has passed -> {NORMAL}")
+                self.w.log(self.name, f"{self.other[other_robot_idx].name} has passed -> {NORMAL}")
             elif msg == "CANNOT_PASS":
                 if self.tried_bypass:
                     self.fail("deadlock: neither robot can pass")
-                    self.send("FAILED")
+                    self.send("FAILED", self.bypassing)
                 else:
                     self.tried_bypass = True
-                    self.bypassing = self.other
+                    self.bypassing.append(other_robot_idx)
+                    #self.bypassing.append(self.other[other_robot_idx])
                     self.mode = NORMAL
-                    self.w.log(self.name, f"{self.other.name} cannot pass, now I try -> {NORMAL}")
+                    self.w.log(self.name, f"{self.other[other_robot_idx].name} cannot pass, now I try -> {NORMAL}")
             elif msg == "FAILED" and self.mode != FAILED:
                 self.fail("other robot gave up")
         self.inbox = []
@@ -126,6 +183,8 @@ class Robot:
     # Bug2 (Task 3), one step at a time
 
     def start_bug2(self, reason):
+        if self.idx >= len(self.route) - 1:
+            return
         nxt = self.route[self.idx + 1]
         self.hit_idx = self.idx
         heading = next(d for d in range(4) if self.w.neighbour(self.pos, d) == nxt)
@@ -138,7 +197,9 @@ class Robot:
     def passable(self, pos):
         if not self.w.free(pos):
             return False
-        return not (self.coordinate and self.other.mode in STOPPED and self.other.pos == pos)
+
+        #return not (self.coordinate and self.other[0].mode in STOPPED and self.other[0].pos == pos)
+        return  not (self.coordinate and any(robot.mode in STOPPED and robot.pos == pos for robot in self.other))
 
     def wall_follow(self):
         for d in [(self.dir + 1) % 4, self.dir, (self.dir - 1) % 4, (self.dir + 2) % 4]:
@@ -150,11 +211,11 @@ class Robot:
         return self.bug2_failed("Bug2: no free neighbour")
 
     def bug2_failed(self, reason):
-        if self.bypassing:
+        if len(self.bypassing) > 0:
             self.mode = HOLD
             self.w.log(self.name, f"{reason} -> {HOLD}")
-            self.send("CANNOT_PASS")
-            self.bypassing = None
+            self.send("CANNOT_PASS", self.bypassing)
+            self.bypassing = []
         else:
             self.fail(reason)
         return None
@@ -167,9 +228,9 @@ class Robot:
             self.idx = self.route.index(self.pos)
             self.mode = NORMAL
             self.w.log(self.name, f"back on the route at {self.pos} -> {NORMAL}")
-            if self.bypassing:
-                self.send("PASSED")
-                self.bypassing = None
+            if len(self.bypassing) > 0:
+                self.send("PASSED", self.bypassing)
+                self.bypassing = []
 
         if self.mode == NORMAL:
             if self.idx == len(self.route) - 1:
@@ -185,34 +246,97 @@ class Robot:
         if self.mode == BUG2:
             self.intent = self.wall_follow()
 
+
+
+
     def check(self):
-        if self.intent is None:
+        # check based on approved actions not just on intent
+        self.go = None
+
+        if self.intent is None or not self.coordinate:
+            self.go = self.intent
             return
+
         nxt = self.intent[0]
-        other = self.other
-        if self.coordinate:
+
+        blockers = []
+        same_destination = []
+        head_on = []
+
+        for other_idx, other in enumerate(self.other):
+
             other_next = other.intent[0] if other.intent else None
+
+            # Another robot currently occupies my destination
             if nxt == other.pos:
+                # Head-on encounter
                 if other_next == self.pos:
-                    self.head_on(nxt)
-                elif other.mode in STOPPED and self.mode == NORMAL:
-                    if other.mode == HOLD:
-                        self.bypassing = other
-                    self.start_bug2(f"{other.name} stands still")
+                    head_on.append((other_idx, other))
                 else:
-                    self.wait(f"{other.name} is at {nxt}")
+                    blockers.append((other_idx, other))
+
+            # Another robot wants my destination
+            elif nxt == other_next:
+                same_destination.append((other_idx, other))
+
+        # Resolve head-on conflicts
+        if head_on:
+            other_idx, other = min( head_on, key=lambda item: item[1].priority )
+            self.head_on(other, other_idx)
+            return
+
+        # Resolve conflicts over the same destination
+        higher_priority = [ other for _, other in same_destination  if other.priority < self.priority ]
+
+        if higher_priority:
+            winner = min(higher_priority, key=lambda r: r.priority)
+            self.wait(f"{winner.name} has priority for {nxt}")
+            return
+
+        # Resolve occupied destination
+        if blockers:
+
+            # If any blocker is stationary, negotiate a bypass
+            stationary = [ (idx, other) for idx, other in blockers if other.mode in STOPPED ]
+
+            if stationary:
+                for other_idx, other in stationary:
+                    if other.mode == HOLD:
+                        if other_idx not in self.bypassing:
+                            self.bypassing.append(other_idx)
+
+                if self.mode == NORMAL:
+                    self.start_bug2(
+                        f"blocked by {stationary[0][1].name}"
+                    )
                 return
-            if nxt == other_next and other.priority < self.priority:
-                self.wait(f"both want {nxt}, {other.name} has priority")
-                return
+
+            # Otherwise wait until the other robot vacates
+            names = ", ".join(r.name for _, r in blockers)
+            self.wait(f"waiting for {names} to vacate {nxt}")
+            return
+
         self.go = self.intent
         self.waiting = None
 
-    def head_on(self, nxt):
-        self.w.log(self.name, f"head-on with {self.other.name}: I want {nxt}, it wants {self.pos}")
-        if self.priority > self.other.priority:
+
+    def head_on(self, other, other_idx):
+        if self.priority < other.priority:
+            self.wait(f"head-on with {other.name}, I have priority")
+            return
+
+        self.mode = HOLD
+        self.go = None
+
+        self.w.log( self.name, f"head-on with {other.name}: entering {HOLD}")
+        self.send("HOLDING", other_idx)
+
+
+    def head_on_old(self, nxt, other_idx):
+        self.w.log(self.name, f"head-on with {self.other[other_idx].name}: I want {nxt}, it wants {self.pos}")
+        if self.priority > self.other[other_idx].priority:
             self.mode = HOLD
-            self.send("HOLDING")
+            self.send("HOLDING", other_idx)
 
     def move(self):
         if self.go is None:
@@ -226,9 +350,23 @@ class Robot:
             self.idx += 1
         self.prev, self.pos = self.pos, nxt
         if self.battery is not None and self.pos != self.prev:
-            self.battery = max(0, self.battery - 1)
+            self.battery_discharge()
         self.trail.append(nxt)
         self.w.log(self.name, f"move {self.prev} -> {nxt} ({self.mode})")
+
+    def battery_discharge(self, random_jumps=True):
+        if random_jumps:
+            diff = random.randint(1, 5)
+        else:
+            diff = 1
+
+        self.battery = max(0, self.battery - diff)
+
+    def battery_charge(self, diff = 1):
+        self.battery += diff
+
+       
+
 
 
 def run(name, route1, route2, shelves=None, obstacles=(), coordinate=True, maps=False):
@@ -236,13 +374,25 @@ def run(name, route1, route2, shelves=None, obstacles=(), coordinate=True, maps=
     world = World(shelves, obstacles)
     r1 = Robot("R1", 1, route1, world, coordinate)
     r2 = Robot("R2", 2, route2, world, coordinate)
-    r1.other, r2.other = r2, r1
-    robots = (r1, r2)
+    # Addition
+    r3 = Robot("R3", 3, [0,1,2], world, coordinate)
+    r4 = Robot("R4", 4, [2,3, 9, 15, 21, 27, 33, 39], world, coordinate)
 
-    print(f"R1 route: {route1}\nR2 route: {route2}\n(. = R1 route, : = R2 route, * = both)")
+    ##
+    #r1.other = [r2, r3, r4]
+    #r2.other = [r1, r3, r4]
+    #r3.other = [r1,r2, r4]
+    #r4.other = [r1,r2, r3]
+
+    robots = (r1, r2,r3, r4)
+    for robot in robots:
+        robot.other = [r for r in robots if r is not robot]
+
+
+  
     marks = {p: "." for p in route1}
     marks.update({p: "*" if p in marks else ":" for p in route2})
-    marks.update({r1.pos: "1", r2.pos: "2"})
+    marks.update({r1.pos: "1", r2.pos: "2", r3.pos:"3" , r4.pos: "4"})
     world.print_map(marks)
 
     while world.round < MAX_ROUNDS:
@@ -255,9 +405,10 @@ def run(name, route1, route2, shelves=None, obstacles=(), coordinate=True, maps=
             r.check()
         for r in robots:
             r.move()
-        world.monitor(r1, r2)
+        #world.monitor(r1, r2, r3, r4)
+        world.monitor(*robots)
         if maps:
-            world.print_map({r1.pos: "1", r2.pos: "2"})
+            world.print_map({r1.pos: "1", r2.pos: "2", r3.pos:"3" , r4.pos: "4"})
         if world.collision:
             break
         if all(r.mode in (DONE, FAILED) for r in robots):
@@ -269,7 +420,7 @@ def run(name, route1, route2, shelves=None, obstacles=(), coordinate=True, maps=
     print("travelled (+ = R1, x = R2, * = both):")
     marks = {p: "+" for p in r1.trail}
     marks.update({p: "*" if p in marks else "x" for p in r2.trail})
-    marks.update({r1.pos: "1", r2.pos: "2"})
+    marks.update({r1.pos: "1", r2.pos: "2", r3.pos:"3" , r4.pos: "4"})
     world.print_map(marks)
     print(f"result: R1 {r1.mode} at {r1.pos}, R2 {r2.mode} at {r2.pos}")
     print("collision:", world.collision or "none")
