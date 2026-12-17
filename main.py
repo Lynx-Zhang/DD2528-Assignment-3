@@ -78,11 +78,10 @@ def safety_monitor(robot_states, routes, warehouse_map):
 
 def main():
     kb, path_database, world, robots = create_setup()
-    # Robot still needs getStatus() and handle(request) for the WMS cycle.
     wms = WMS(kb, robots, path_database, ica_planner, safety_monitor)
 
     tick = 0
-    while not kb.mission_completed:
+    while True:
         wms.run()
         for robot_id, state in kb.robotStates.items():
             print(

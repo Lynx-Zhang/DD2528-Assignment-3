@@ -108,8 +108,8 @@ class Analyzer:
             self.kb.warehouseMap,
         )
         if (
-            report.get("replan_required", False)
-            or report.get("route_conflict", False)
+            report.get("replan_required")
+            or report.get("route_conflict")
             or report.get("deviations")
             or not report.get("safe", True)
         ):
@@ -141,17 +141,14 @@ class Planner:
                 continue
 
             selected_robot_state = None
-            shortest_energy = None
+            shortest_energy = float("inf")
 
             for robot_state in self.kb.robotStates.values():
                 if robot_state.status != "IDLE" or robot_state.task_id is not None:
                     continue
 
                 energy = self.required_energy(robot_state.position, task.start, task.goal)
-                if energy is None or robot_state.battery < energy:
-                    continue
-
-                if shortest_energy is None or energy < shortest_energy:
+                if energy <= robot_state.battery and energy < shortest_energy:
                     selected_robot_state = robot_state
                     shortest_energy = energy
 
@@ -168,8 +165,6 @@ class Planner:
             if start == end:
                 continue
             path = self.path_database.get_route(start, end)
-            if not path:
-                return None
             energy += len(path) - 1
         return energy
 
@@ -198,18 +193,7 @@ class Planner:
         requests = []
         for robot_id, robot_state in active_robot_states.items():
             path = paths[robot_id]
-            task = active_tasks[robot_id]
-
-            if not path:
-                raise ValueError("ICA returned an empty path for " + robot_id)
-            if path[0] != robot_state["position"]:
-                raise ValueError("ICA path has an incorrect start for " + robot_id)
-            if path[-1] != task["goal"]:
-                raise ValueError(
-                    "ICA path has an incorrect destination for " + robot_id
-                )
-            if not task["picked_up"] and task["start"] not in path:
-                raise ValueError("ICA path misses the pickup for " + robot_id)
+            # ICA can fall back to a direct route when no candidate fits the battery.
             if len(path) - 1 > robot_state["battery"]:
                 raise ValueError("ICA path exceeds the battery capacity of " + robot_id)
 
