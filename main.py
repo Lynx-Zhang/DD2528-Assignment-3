@@ -1,37 +1,34 @@
-"""Run the four-robot WMS setup on the Assignment 3 grid (zero-based cells)."""
+"""Run the four-robot WMS setup on the Assignment 3 grid (zero-based cells).
+
+Usage: python main.py [A|B|C]   (scenarios are defined in scenarios.py)
+"""
+
+import sys
 
 from ica import plan_routes
+from scenarios import DEFAULT_SCENARIO, SCENARIOS
 from task_3_dijsktra import RouteComputing
 from task_4_two_robots import Robot, World
 from wms import WMS, KnowledgeBase, Task
 
 
-def create_setup():
-    path_database = RouteComputing()
+def create_setup(name=DEFAULT_SCENARIO):
+    scenario = SCENARIOS[name]
+    path_database = RouteComputing(scenario["shelves"])
     warehouse = path_database.warehouse
     world = World(warehouse.shelves, warehouse.obstacles)
-    ### Each tuple holds a robot ID, starting cell and initial charge. The cells and charges are placeholders.
-    initial_robot_configs = [
-        ("R1", 0, 18),
-        ("R2", 5, 16),
-        ("R3", 36, 20),
-        ("R4", 41, 14),
-    ]
+    ### Each tuple holds a robot ID, starting cell and initial charge.
     robots = {}
-    for priority, (robot_id, start, battery) in enumerate(
-        initial_robot_configs, start=1
-    ):
+    for priority, (robot_id, start, battery) in enumerate(scenario["robots"], start=1):
         robot = Robot(
             robot_id, priority, [start], world, coordinate=False, battery=battery
         )
         robots[robot_id] = robot
 
-    ### These pickup and delivery tasks are placeholders until the team defines the mission.
+    ### Each tuple holds a task ID, pickup cell and delivery cell.
     tasks = {
-        "T1": Task("T1", start=6, goal=13),
-        "T2": Task("T2", start=4, goal=2),
-        "T3": Task("T3", start=37, goal=40),
-        "T4": Task("T4", start=35, goal=29),
+        task_id: Task(task_id, start=start, goal=goal)
+        for task_id, start, goal in scenario["tasks"]
     }
     kb = KnowledgeBase(warehouse, tasks)
     return kb, path_database, world, robots
@@ -77,7 +74,11 @@ def safety_monitor(robot_states, routes, warehouse_map):
 
 
 def main():
-    kb, path_database, world, robots = create_setup()
+    name = sys.argv[1].upper() if len(sys.argv) > 1 else DEFAULT_SCENARIO
+    if name not in SCENARIOS:
+        sys.exit("Unknown scenario " + name + ", choose from " + ", ".join(SCENARIOS))
+    print("Scenario " + name + ": " + SCENARIOS[name]["title"])
+    kb, path_database, world, robots = create_setup(name)
     wms = WMS(kb, robots, path_database, ica_planner, safety_monitor)
 
     tick = 0

@@ -1,15 +1,16 @@
 """ICA path planner for Assignment 4, Task 2.
 
-One country is one middle cell per robot. Dijkstra (RouteComputing) turns
-those cells into a single route, so a new population is a new set of middle
-cells. The cost is total length plus a penalty for cells shared by robots.
+One country holds two middle cells per robot, one on the leg to the pickup and
+one on the leg to the goal. Dijkstra (RouteComputing) turns those cells into a
+single route, so a new population is a new set of middle cells. The cost is
+total length plus a penalty for cells shared by robots.
 """
 
 import random
 
-POPULATION = 40
+POPULATION = 80
 IMPERIALISTS = 4
-DECADES = 30
+DECADES = 60
 ASSIMILATION_P = 0.8
 BETA = 1.5
 REVOLUTION_P = 0.2
@@ -30,11 +31,11 @@ def plan_routes(robot_states, tasks, path_database):
         return {}
 
     free_cells = _free_cells(path_database)
-    direct = tuple(_direct_middle(tasks[robot_id]) for robot_id in robot_ids)
+    direct = tuple(cell for robot_id in robot_ids for cell in _direct_middles(tasks[robot_id]))
     rng = random.Random(SEED)
     countries = [_evaluate(direct, robot_ids, robot_states, tasks, path_database)]
     while len(countries) < POPULATION:
-        waypoints = tuple(rng.choice(free_cells) for _ in robot_ids)
+        waypoints = tuple(rng.choice(free_cells) for _ in direct)
         countries.append(_evaluate(waypoints, robot_ids, robot_states, tasks, path_database))
 
     empires = _form_empires(countries)
@@ -65,8 +66,8 @@ def route_cost(paths):
     return length, shared, length + SHARE_WEIGHT * shared
 
 
-def _direct_middle(task):
-    return task["goal"]
+def _direct_middles(task):
+    return task["start"], task["goal"]
 
 
 def _free_cells(path_database):
@@ -92,27 +93,30 @@ def _join(parts):
     return path
 
 
-def _build_path(position, task, middle, path_database):
-    goal = task["goal"]
+def _build_path(position, task, middles, path_database):
+    before, after = middles
     if task["picked_up"]:
-        parts = [_segment(path_database, position, middle), _segment(path_database, middle, goal)]
+        stops = [position, after, task["goal"]]
     else:
-        pickup = task["start"]
-        parts = [
-            _segment(path_database, position, pickup),
-            _segment(path_database, pickup, middle),
-            _segment(path_database, middle, goal),
-        ]
-    return _join(parts)
+        stops = [position, before, task["start"], after, task["goal"]]
+    return _join([_segment(path_database, a, b) for a, b in zip(stops, stops[1:])])
+
+
+def _reaches_goal_once(path, task):
+    # WMS marks the task DONE the first time a loaded robot stands on the goal.
+    loaded_from = 0 if task["picked_up"] else path.index(task["start"])
+    return task["goal"] not in path[loaded_from:-1]
 
 
 def _evaluate(waypoints, robot_ids, robot_states, tasks, path_database):
     paths = []
     feasible = True
-    for robot_id, middle in zip(robot_ids, waypoints):
+    for index, robot_id in enumerate(robot_ids):
         state = robot_states[robot_id]
-        path = _build_path(state["position"], tasks[robot_id], middle, path_database)
-        if len(path) - 1 > state["battery"]:
+        task = tasks[robot_id]
+        middles = waypoints[2 * index : 2 * index + 2]
+        path = _build_path(state["position"], task, middles, path_database)
+        if len(path) - 1 > state["battery"] or not _reaches_goal_once(path, task):
             feasible = False
         paths.append(path)
     length, shared, cost = route_cost(paths)
@@ -202,18 +206,41 @@ def _check(robot_states, tasks, routes):
     return errors
 
 
+def _cell_at(path, step):
+    return path[min(step, len(path) - 1)]
+
+
+def _timed_conflicts(robot_ids, paths):
+    """List meetings when every robot moves one cell per step without waiting."""
+    conflicts = []
+    for step in range(1, max(len(path) for path in paths)):
+        for a in range(len(paths)):
+            for b in range(a + 1, len(paths)):
+                now_a, now_b = _cell_at(paths[a], step), _cell_at(paths[b], step)
+                before_a, before_b = _cell_at(paths[a], step - 1), _cell_at(paths[b], step - 1)
+                pair = robot_ids[a] + "/" + robot_ids[b]
+                if now_a == now_b:
+                    conflicts.append("step " + str(step) + " " + pair + " same cell " + str(now_a))
+                elif now_a == before_b and now_b == before_a and now_a != before_a:
+                    conflicts.append(
+                        "step " + str(step) + " " + pair + " head-on " + str(before_a) + "<->" + str(before_b)
+                    )
+    return conflicts
+
+
 def _show(title, robot_states, tasks, path_database):
     print("\n===== " + title + " =====")
     robot_ids = sorted(robot_states)
     direct = []
     for robot_id in robot_ids:
         task = tasks[robot_id]
-        direct.append(_build_path(robot_states[robot_id]["position"], task, task["goal"], path_database))
+        direct.append(_build_path(robot_states[robot_id]["position"], task, _direct_middles(task), path_database))
     planned = plan_routes(robot_states, tasks, path_database)
     ica_paths = [planned[robot_id] for robot_id in robot_ids]
     for robot_id, before, after in zip(robot_ids, direct, ica_paths):
-        print(robot_id + " direct " + str(before))
-        print(robot_id + " ica    " + str(after))
+        label = robot_id + " " + tasks[robot_id]["id"]
+        print(label + " direct " + str(before))
+        print(label + " ica    " + str(after))
     direct_length, direct_shared, direct_cost = route_cost(direct)
     ica_length, ica_shared, ica_cost = route_cost(ica_paths)
     print(
@@ -232,33 +259,33 @@ def _show(title, robot_states, tasks, path_database):
         + ", cost "
         + str(ica_cost)
     )
+    print("direct conflicts: " + (", ".join(_timed_conflicts(robot_ids, direct)) or "none"))
+    print("ica conflicts:    " + (", ".join(_timed_conflicts(robot_ids, ica_paths)) or "none"))
     errors = _check(robot_states, tasks, planned)
     print("wms checks:", "ok" if not errors else "; ".join(errors))
 
 
 if __name__ == "__main__":
+    from scenarios import SCENARIOS
     from task_3_dijsktra import RouteComputing
+    from wms import KnowledgeBase, Planner, RobotState, Task
 
-    path_database = RouteComputing()
-    mission_states = {
-        "R1": {"position": 0, "battery": 18, "id": "R1", "task_id": "T1"},
-        "R2": {"position": 5, "battery": 16, "id": "R2", "task_id": "T2"},
-        "R3": {"position": 36, "battery": 20, "id": "R3", "task_id": "T3"},
-        "R4": {"position": 41, "battery": 14, "id": "R4", "task_id": "T4"},
-    }
-    mission_tasks = {
-        "R1": {"start": 6, "goal": 13, "picked_up": False, "robot_id": "R1"},
-        "R2": {"start": 4, "goal": 2, "picked_up": False, "robot_id": "R2"},
-        "R3": {"start": 37, "goal": 40, "picked_up": False, "robot_id": "R3"},
-        "R4": {"start": 35, "goal": 29, "picked_up": False, "robot_id": "R4"},
-    }
-    crossing_states = {
-        "R1": {"position": 18, "battery": 20, "id": "R1", "task_id": "T1"},
-        "R2": {"position": 19, "battery": 20, "id": "R2", "task_id": "T2"},
-    }
-    crossing_tasks = {
-        "R1": {"start": 18, "goal": 23, "picked_up": True, "robot_id": "R1"},
-        "R2": {"start": 19, "goal": 22, "picked_up": True, "robot_id": "R2"},
-    }
-    _show("placeholder mission in main.py", mission_states, mission_tasks, path_database)
-    _show("two robots sharing a corridor", crossing_states, crossing_tasks, path_database)
+    for name, scenario in SCENARIOS.items():
+        path_database = RouteComputing(scenario["shelves"])
+        scenario_tasks = {
+            task_id: Task(task_id, start, goal) for task_id, start, goal in scenario["tasks"]
+        }
+        kb = KnowledgeBase(path_database.warehouse, scenario_tasks)
+        for robot_id, position, battery in scenario["robots"]:
+            kb.robotStates[robot_id] = RobotState(robot_id, position, battery)
+        Planner(kb, path_database, plan_routes).assign_tasks()
+
+        active_states, active_tasks = {}, {}
+        for robot_id, state in kb.robotStates.items():
+            if state.task_id is not None:
+                active_states[robot_id] = state.to_dict()
+                active_tasks[robot_id] = scenario_tasks[state.task_id].to_dict()
+        _show("scenario " + name + ": " + scenario["title"], active_states, active_tasks, path_database)
+        waiting = [task.id for task in scenario_tasks.values() if task.status == "PENDING"]
+        if waiting:
+            print("not assigned yet (no idle robot has enough battery): " + ", ".join(waiting))
