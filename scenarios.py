@@ -6,17 +6,17 @@
     18  [19]  20   21  [22]  23
     24  [25]  26   27  [28]  29
     30   31   32   33   34   35
-    36   37   38   39   40   41     parking
+    36   37   38   39   40   41     parking, with chargers at 38 and 39
 
 Columns 0 and 5 are single-lane aisles, columns 2-3 a two-lane aisle, and rows
 1 and 5 connect them. Robots keep the list order as priority (R1 highest).
 
 A robot stays at its goal after delivery and WMS only plans active robots, so
-every goal must be unique and must not lie on a route planned later. There is
-no charging, so the initial battery must also cover second-wave tasks.
+every goal must be unique and must not lie on a route planned later.
 """
 
 SHELVES = [13, 19, 25, 16, 22, 28]
+CHARGING_CELLS = (38, 39)
 
 SCENARIOS = {
     "A": {
@@ -36,6 +36,15 @@ SCENARIOS = {
         "shelves": SHELVES,
         "robots": [("R1", 0, 30), ("R2", 31, 30), ("R3", 5, 20), ("R4", 41, 20)],
         "tasks": [("T1", 2, 12), ("T2", 18, 1), ("T3", 10, 21), ("T4", 40, 29)],
+    },
+    "D": {
+        "title": "Battery overconsumption after pickup triggers joint ICA replanning",
+        "shelves": SHELVES,
+        "robots": [("R1", 32, 6), ("R2", 0, 12), ("R3", 5, 12), ("R4", 41, 12)],
+        "battery_capacity": 12,
+        "tasks": [("T1", 26, 2), ("T2", 1, 35), ("T3", 4, 17), ("T4", 40, 29)],
+        # Replace random jumps with a repeatable extra drain on R1's first move.
+        "extra_drain": {"R1": {1: 2}},
     },
 }
 

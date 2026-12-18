@@ -7,7 +7,7 @@ def monitor_safety(robot_states, routes, warehouse_map, bug_2_threshold = 10):
         "replan_required":False,
         "route_conflict":False,
         "deviations": False,
-        "save": True,
+        "safe": True,
         "reason": None
     }
 
@@ -20,7 +20,7 @@ def monitor_safety(robot_states, routes, warehouse_map, bug_2_threshold = 10):
         if robot["currentbug2steps"] >= bug_2_threshold: 
             print("\tBUG2 TIMEOUT")
             report["replan_required"] = True
-            report["save"] = False
+            report["safe"] = False
             report["reason"] = "Bug2TimeOut"
 
             return report
@@ -33,7 +33,7 @@ def monitor_safety(robot_states, routes, warehouse_map, bug_2_threshold = 10):
     if deadlock:
         print("\tDEADLOCK")
         report["replan_required"] = True
-        report["save"] = False
+        report["safe"] = False
         report["reason"] = "Deadlock"
 
     return report

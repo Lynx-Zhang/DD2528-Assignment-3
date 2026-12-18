@@ -4,6 +4,7 @@ Run: python task_4_two_robots.py [scenario numbers] [--maps]
 
 import argparse
 import random
+from devices import ManagedElement
 from task_3_dijsktra import Warehouse
 
 # (dx, dy), same order as in task_3_bug2.py: 0 = left, 1 = down, 2 = right, 3 = up
@@ -11,7 +12,9 @@ DIRECTIONS = [(-1, 0), (0, 1), (1, 0), (0, -1)]
 MAX_ROUNDS = 80
 
 NORMAL, BUG2, HOLD, DONE, FAILED = "NORMAL", "BUG2", "HOLD", "DONE", "FAILED"
-STOPPED = (HOLD, DONE, FAILED)  # the robot does not move, so it is a static obstacle
+CHARGING = "CHARGING"
+CHARGE_PER_TICK = 2
+STOPPED = (HOLD, DONE, FAILED, CHARGING)  # stationary robots are obstacles
 
 random.seed(0)
 
@@ -95,13 +98,14 @@ class World:
         print("+" + "---" * width + "+")
 
 
-class Robot:
+class Robot(ManagedElement):
     def __init__(self, name, priority, route, world, coordinate, battery=None):
         for a, b in zip(route, route[1:]):
             if not world.adjacent(a, b) or not world.free(b):
                 raise ValueError(f"{name}: route step {a} -> {b} is not a safe single step")
         self.name = name
         self.battery = battery
+        self.extra_drain = None
         self.priority = priority  # lower number = higher priority
         self.route = route
         self.w = world
@@ -143,11 +147,23 @@ class Robot:
 
             return True
 
+        if request["type"] == "DOCK" and self.pos == request["cell"]:
+            self.mode = CHARGING
+            self.charge_target = request["capacity"]
+            return True
+
         return False
 
     def getStatus(self):
-        #return {"position": self.pos , "battery": self.battery}
-        return {"position": self.pos , "battery": self.battery, "waiting": self.waiting , "currentbug2steps": len(self.visited)}
+        return {
+            "position": self.pos,
+            "battery": self.battery,
+            "waiting": self.waiting,
+            "currentbug2steps": len(self.visited),
+            "remaining_steps": len(self.route) - 1 - self.idx
+            if self.mode != BUG2
+            else None,
+        }
 
     def send(self, msg, other_idx_list):
         # send message to one robot or all robots in the provided list
@@ -367,7 +383,11 @@ class Robot:
             self.send("HOLDING", other_idx)
 
     def move(self):
-        if self.go is None:
+        if self.mode == CHARGING:
+            self.prev = self.pos
+            self.battery_charge(min(CHARGE_PER_TICK, self.charge_target - self.battery))
+            return
+        if self.go is None or self.battery == 0:
             self.prev = self.pos
             return
         nxt, d = self.go
@@ -385,7 +405,9 @@ class Robot:
     def battery_discharge(self, random_jumps=True):
         diff = 1
 
-        if random_jumps and random.random() < 0.05:
+        if self.extra_drain is not None:
+            diff += self.extra_drain.get(self.w.round, 0)
+        elif random_jumps and random.random() < 0.05:
             diff = random.randint(1, 4)
 
         self.battery = max(0, self.battery - diff)
