@@ -8,11 +8,15 @@ class RobotState:
         self.battery = battery
         self.status = "IDLE"
         self.task_id = None
+        self.waiting = False
+        self.currentbug2steps = False
 
     def update(self, data):
         self.position = data.get("position", self.position)
         self.battery = data.get("battery", self.battery)
         self.status = data.get("status", self.status)
+        self.waiting = data.get("waiting", self.waiting)
+        self.currentbug2steps = data.get("currentbug2steps", self.currentbug2steps)
 
     def to_dict(self):
         return {
@@ -21,6 +25,9 @@ class RobotState:
             "battery": self.battery,
             "status": self.status,
             "task_id": self.task_id,
+            "waiting": self.waiting,
+            "currentbug2steps": self.currentbug2steps
+
         }
 
 
@@ -128,6 +135,7 @@ class Planner:
         self.assign_tasks()
 
         if self.kb.symptoms:
+
             self.replan()
             self.kb.symptoms.clear()
 

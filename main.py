@@ -5,6 +5,7 @@ Usage: python main.py [A|B|C]   (scenarios are defined in scenarios.py)
 
 import sys
 
+from safety_monitor import monitor_safety
 from ica import plan_routes
 from scenarios import DEFAULT_SCENARIO, SCENARIOS
 from task_3_dijsktra import RouteComputing
@@ -21,9 +22,12 @@ def create_setup(name=DEFAULT_SCENARIO):
     robots = {}
     for priority, (robot_id, start, battery) in enumerate(scenario["robots"], start=1):
         robot = Robot(
-            robot_id, priority, [start], world, coordinate=False, battery=battery
+            robot_id, priority, [start], world, coordinate=True, battery=battery
         )
         robots[robot_id] = robot
+
+    for robot_id, robot in robots.items():
+        robot.other = [r for rid, r in robots.items() if rid != robot_id]
 
     ### Each tuple holds a task ID, pickup cell and delivery cell.
     tasks = {
@@ -71,6 +75,7 @@ def safety_monitor(robot_states, routes, warehouse_map):
         Set route_conflict or replan_required to True to request replanning.
         WMS also replans when safe is False or deviations contains robot IDs.
     """
+    return monitor_safety(robot_states, routes, warehouse_map)
 
 
 def main():

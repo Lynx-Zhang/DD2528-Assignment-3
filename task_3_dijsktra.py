@@ -7,7 +7,7 @@ import numpy as np
 class Warehouse:
     # Warehouse represents the current territory, including shelves and obstacles
 
-    def __init__(self, shelves=[7, 8, 28, 34], width=6, height=7):
+    def __init__(self, shelves=[7, 8, 28], width=6, height=7):
         self.width = width
         self.height = height
         self.shelves = shelves

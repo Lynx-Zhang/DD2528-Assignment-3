@@ -117,10 +117,37 @@ class Robot:
         self.bypassing = []  # robots that holds for us while we drive around it
         self.tried_bypass = False
         self.waiting = None
+        self.visited = set()
+        
 
+    def reset(self):
+        self.idx = 0
+        self.mode = NORMAL
+        self.inbox = []
+        self.intent = None  # (cell, direction) the robot wants to enter this round
+        self.go = None  # intent accepted after the safety checks
+        self.trail = [self.route[0]]
+        self.bypassing = []  # robots that holds for us while we drive around it
+        self.tried_bypass = False
+        self.waiting = None
+        self.visited = set()
+
+
+    def handle(self, request):
+        if request["type"] == "UPDATE_ROUTE":
+            path = request["path"]
+            if not path:
+                return False
+            self.reset()
+            self.route = path
+
+            return True
+
+        return False
 
     def getStatus(self):
-        return {"position": self.pos , "battery": self.battery}
+        #return {"position": self.pos , "battery": self.battery}
+        return {"position": self.pos , "battery": self.battery, "waiting": self.waiting , "currentbug2steps": len(self.visited)}
 
     def send(self, msg, other_idx_list):
         # send message to one robot or all robots in the provided list
@@ -263,6 +290,7 @@ class Robot:
         same_destination = []
         head_on = []
 
+
         for other_idx, other in enumerate(self.other):
 
             other_next = other.intent[0] if other.intent else None
@@ -355,13 +383,13 @@ class Robot:
         self.w.log(self.name, f"move {self.prev} -> {nxt} ({self.mode})")
 
     def battery_discharge(self, random_jumps=True):
-        if random_jumps:
-            diff = random.randint(1, 5)
-        else:
-            diff = 1
+        diff = 1
+
+        if random_jumps and random.random() < 0.05:
+            diff = random.randint(1, 4)
 
         self.battery = max(0, self.battery - diff)
-
+        
     def battery_charge(self, diff = 1):
         self.battery += diff
 
@@ -375,8 +403,8 @@ def run(name, route1, route2, shelves=None, obstacles=(), coordinate=True, maps=
     r1 = Robot("R1", 1, route1, world, coordinate)
     r2 = Robot("R2", 2, route2, world, coordinate)
     # Addition
-    r3 = Robot("R3", 3, [0,1,2], world, coordinate)
-    r4 = Robot("R4", 4, [2,3, 9, 15, 21, 27, 33, 39], world, coordinate)
+    r3 = Robot("R3", 3, [41,40], world, coordinate)
+    r4 = Robot("R4", 4, [35,41], world, coordinate)
 
     ##
     #r1.other = [r2, r3, r4]
@@ -426,8 +454,8 @@ def run(name, route1, route2, shelves=None, obstacles=(), coordinate=True, maps=
     print("collision:", world.collision or "none")
 
 
-ROUTE_R1 = [3, 9, 15, 21, 27, 33, 39, 40]  # 4,10,16,22,28,34,40,41 in the assignment
-ROUTE_R2 = [40, 39, 33, 27, 21, 15, 9, 3]  # 41,40,34,28,22,16,10,4 in the assignment
+ROUTE_R1 = [34,35]  # 4,10,16,22,28,34,40,41 in the assignment
+ROUTE_R2 = [40, 34]  # 41,40,34,28,22,16,10,4 in the assignment
 
 SCENARIOS = [
     ("Head-on encounter from the assignment", dict(route1=ROUTE_R1, route2=ROUTE_R2)),
