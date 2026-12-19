@@ -38,7 +38,7 @@ def create_setup(name=DEFAULT_SCENARIO):
     return kb, path_database, world, robots
 
 
-def ica_planner(robot_states, tasks, path_database):
+def ica_planner(robot_states, tasks, path_database, parked_cells=()):
     """Plan the remaining routes jointly for all robots with assigned tasks.
 
     Inputs:
@@ -49,6 +49,8 @@ def ica_planner(robot_states, tasks, path_database):
             picked_up, status and robot_id.
         path_database: Assignment 3 RouteComputing instance. Use
             get_route(start, dest) to look up a shortest path between cells.
+        parked_cells: cells of robots without a task. They stand still, so
+            ICA only routes through them when no other route fits.
 
     Output:
         A dict with one nonempty list of cell IDs per active robot, for example
@@ -56,7 +58,7 @@ def ica_planner(robot_states, tasks, path_database):
         ends at the task goal. Include the pickup cell if picked_up is False.
         WMS requires len(route) - 1 to be within the robot's remaining battery.
     """
-    return plan_routes(robot_states, tasks, path_database)
+    return plan_routes(robot_states, tasks, path_database, parked_cells)
 
 
 def safety_monitor(robot_states, routes, warehouse_map):
@@ -84,7 +86,16 @@ def main():
         sys.exit("Unknown scenario " + name + ", choose from " + ", ".join(SCENARIOS))
     print("Scenario " + name + ": " + SCENARIOS[name]["title"])
     kb, path_database, world, robots = create_setup(name)
-    wms = WMS(kb, robots, path_database, ica_planner, safety_monitor)
+
+    def planner(robot_states, tasks, path_database):
+        parked = [
+            state.position
+            for robot_id, state in kb.robotStates.items()
+            if robot_id not in robot_states
+        ]
+        return ica_planner(robot_states, tasks, path_database, parked)
+
+    wms = WMS(kb, robots, path_database, planner, safety_monitor)
 
     tick = 0
     while True:

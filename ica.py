@@ -3,7 +3,8 @@
 One country holds two middle cells per robot, one on the leg to the pickup and
 one on the leg to the goal. Dijkstra (RouteComputing) turns those cells into a
 single route, so a new population is a new set of middle cells. The cost is
-total length plus a penalty for cells shared by robots.
+total length plus a penalty for cells shared by robots and a larger penalty for
+cells where a robot without a task is parked.
 """
 
 import random
@@ -16,34 +17,37 @@ BETA = 1.5
 REVOLUTION_P = 0.2
 XI = 0.1
 SHARE_WEIGHT = 3
+PARKED_WEIGHT = 100
 SEED = 0
 
 
-def plan_routes(robot_states, tasks, path_database):
+def plan_routes(robot_states, tasks, path_database, parked_cells=()):
     """Return one remaining route per active robot.
 
     robot_states and tasks are both keyed by robot id. A route starts at the
     robot's current cell, ends at the task goal, and visits the pickup cell
-    when the box has not been picked up yet.
+    when the box has not been picked up yet. parked_cells holds the cells of
+    robots without a task; a route only passes them when no other route fits.
     """
     robot_ids = sorted(robot_states)
     if not robot_ids:
         return {}
 
+    parked = frozenset(parked_cells)
     free_cells = _free_cells(path_database)
     direct = tuple(cell for robot_id in robot_ids for cell in _direct_middles(tasks[robot_id]))
     rng = random.Random(SEED)
-    countries = [_evaluate(direct, robot_ids, robot_states, tasks, path_database)]
+    countries = [_evaluate(direct, robot_ids, robot_states, tasks, path_database, parked)]
     while len(countries) < POPULATION:
         waypoints = tuple(rng.choice(free_cells) for _ in direct)
-        countries.append(_evaluate(waypoints, robot_ids, robot_states, tasks, path_database))
+        countries.append(_evaluate(waypoints, robot_ids, robot_states, tasks, path_database, parked))
 
     empires = _form_empires(countries)
     for _ in range(DECADES):
         if len(empires) < 2:
             break
         for empire in empires:
-            _assimilate(empire, robot_ids, robot_states, tasks, path_database, rng)
+            _assimilate(empire, robot_ids, robot_states, tasks, path_database, parked, rng)
             _swap_if_colony_is_better(empire)
         _compete(empires)
 
@@ -108,7 +112,7 @@ def _reaches_goal_once(path, task):
     return task["goal"] not in path[loaded_from:-1]
 
 
-def _evaluate(waypoints, robot_ids, robot_states, tasks, path_database):
+def _evaluate(waypoints, robot_ids, robot_states, tasks, path_database, parked):
     paths = []
     feasible = True
     for index, robot_id in enumerate(robot_ids):
@@ -120,10 +124,11 @@ def _evaluate(waypoints, robot_ids, robot_states, tasks, path_database):
             feasible = False
         paths.append(path)
     length, shared, cost = route_cost(paths)
+    blocked = sum(cell in parked for path in paths for cell in path[1:])
     return {
         "waypoints": tuple(waypoints),
         "paths": paths,
-        "cost": cost if feasible else float("inf"),
+        "cost": cost + PARKED_WEIGHT * blocked if feasible else float("inf"),
     }
 
 
@@ -145,7 +150,7 @@ def _step_toward(path_database, start, end, rng):
     return route[jump]
 
 
-def _assimilate(empire, robot_ids, robot_states, tasks, path_database, rng):
+def _assimilate(empire, robot_ids, robot_states, tasks, path_database, parked, rng):
     target = empire["imperialist"]["waypoints"]
     updated = []
     for colony in empire["colonies"]:
@@ -155,7 +160,7 @@ def _assimilate(empire, robot_ids, robot_states, tasks, path_database, rng):
                 waypoints[index] = _step_toward(path_database, waypoints[index], target[index], rng)
             if rng.random() < REVOLUTION_P:
                 waypoints[index] = rng.choice(_free_cells(path_database))
-        updated.append(_evaluate(tuple(waypoints), robot_ids, robot_states, tasks, path_database))
+        updated.append(_evaluate(tuple(waypoints), robot_ids, robot_states, tasks, path_database, parked))
     empire["colonies"] = updated
 
 
@@ -228,14 +233,15 @@ def _timed_conflicts(robot_ids, paths):
     return conflicts
 
 
-def _show(title, robot_states, tasks, path_database):
+def _show(title, robot_states, tasks, path_database, parked_cells):
     print("\n===== " + title + " =====")
     robot_ids = sorted(robot_states)
     direct = []
     for robot_id in robot_ids:
         task = tasks[robot_id]
         direct.append(_build_path(robot_states[robot_id]["position"], task, _direct_middles(task), path_database))
-    planned = plan_routes(robot_states, tasks, path_database)
+    planned = plan_routes(robot_states, tasks, path_database, parked_cells)
+    print("parked robots at: " + (", ".join(str(cell) for cell in parked_cells) or "none"))
     ica_paths = [planned[robot_id] for robot_id in robot_ids]
     for robot_id, before, after in zip(robot_ids, direct, ica_paths):
         label = robot_id + " " + tasks[robot_id]["id"]
@@ -280,12 +286,14 @@ if __name__ == "__main__":
             kb.robotStates[robot_id] = RobotState(robot_id, position, battery)
         Planner(kb, path_database, plan_routes).assign_tasks()
 
-        active_states, active_tasks = {}, {}
+        active_states, active_tasks, parked = {}, {}, []
         for robot_id, state in kb.robotStates.items():
             if state.task_id is not None:
                 active_states[robot_id] = state.to_dict()
                 active_tasks[robot_id] = scenario_tasks[state.task_id].to_dict()
-        _show("scenario " + name + ": " + scenario["title"], active_states, active_tasks, path_database)
+            else:
+                parked.append(state.position)
+        _show("scenario " + name + ": " + scenario["title"], active_states, active_tasks, path_database, parked)
         waiting = [task.id for task in scenario_tasks.values() if task.status == "PENDING"]
         if waiting:
             print("not assigned yet (no idle robot has enough battery): " + ", ".join(waiting))
