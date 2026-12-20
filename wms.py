@@ -30,7 +30,6 @@ class RobotState:
     def update(self, data):
         self.position = data.get("position", self.position)
         self.battery = data.get("battery", self.battery)
-        self.status = data.get("status", self.status)
         self.waiting = data.get("waiting", self.waiting)
         self.currentbug2steps = data.get("currentbug2steps", self.currentbug2steps)
         self.remaining_steps = data.get("remaining_steps")
@@ -96,8 +95,6 @@ class Monitor:
             robot_state = self.kb.robotStates[robot_id]
             robot_state.update(status)
             if robot_state.task_id is None:
-                if robot_state.status == "DONE":
-                    robot_state.status = "IDLE"
                 continue
 
             task = self.kb.tasks[robot_state.task_id]
@@ -154,13 +151,8 @@ class Analyzer:
             self.kb.routes,
             self.kb.warehouseMap,
         )
-        if (
-            report.get("replan_required")
-            or report.get("route_conflict")
-            or report.get("deviations")
-            or not report.get("safe", True)
-        ):
-            self.kb.symptoms.append(report.get("reason", "REPLAN_REQUIRED"))
+        if report["replan_required"]:
+            self.kb.symptoms.append(report["reason"])
 
 
 class Planner:
@@ -172,10 +164,10 @@ class Planner:
         self.ica_planner = ica_planner
 
     def plan(self):
-        self.plan_charging()
-        self.assign_tasks()
+        charging_changed = self.plan_charging()
+        tasks_assigned = self.assign_tasks()
 
-        if self.kb.symptoms:
+        if self.kb.symptoms or charging_changed or tasks_assigned:
             self.replan()
             self.kb.symptoms.clear()
 
@@ -183,7 +175,8 @@ class Planner:
             task.status == "DONE" for task in self.kb.tasks.values()
         )
 
-    def assign_tasks(self):
+    def assign_tasks(self) -> bool:
+        assigned = False
         for task in self.kb.tasks.values():
             if task.status != "PENDING":
                 continue
@@ -192,7 +185,7 @@ class Planner:
             shortest_energy = float("inf")
 
             for robot_state in self.kb.robotStates.values():
-                if robot_state.status != "IDLE" or robot_state.task_id is not None:
+                if robot_state.status != "IDLE":
                     continue
 
                 energy = route_energy(self.path_database, robot_state.position, task.start, task.goal)
@@ -205,9 +198,10 @@ class Planner:
                 selected_robot_state.status = "ASSIGNED"
                 task.robot_id = selected_robot_state.id
                 task.status = "ASSIGNED"
-                self.kb.symptoms.append("NEW_TASK_ASSIGNED")
+                assigned = True
+        return assigned
 
-    def reserve_charger(self, state, available):
+    def reserve_charger(self, state, available) -> bool:
         reachable = []
         for cell in self.kb.chargingStates:
             cost = route_energy(self.path_database, state.position, cell)
@@ -224,16 +218,17 @@ class Planner:
             self.kb.requests.append({"type": "RESERVE", "cell": cell, "robot_id": state.id})
             state.station = cell
             state.status = "TO_CHARGER"
-            self.kb.symptoms.append("CHARGER_RESERVED")
-            return
+            return True
 
         # Park while all reachable plugs are busy. Retry next cycle.
         if self.kb.routes.get(state.id) != [state.position]:
             self.kb.requests.append(
                 {"type": "UPDATE_ROUTE", "robot_id": state.id, "path": [state.position]}
             )
+        return False
 
-    def plan_charging(self):
+    def plan_charging(self) -> bool:
+        changed = False
         states = self.kb.robotStates
         available = set(self.kb.chargingStates)
         for cell, station in self.kb.chargingStates.items():
@@ -246,7 +241,7 @@ class Planner:
 
         for state in states.values():
             if state.status == "WAITING_FOR_CHARGER":
-                self.reserve_charger(state, available)
+                changed |= self.reserve_charger(state, available)
 
             if state.status == "TO_CHARGER" and state.position == state.station:
                 self.kb.requests.append({
@@ -257,7 +252,8 @@ class Planner:
             elif state.status == "CHARGING" and state.battery >= self.kb.battery_capacity:
                 state.station = None
                 state.status = "ASSIGNED"
-                self.kb.symptoms.append("CHARGE_COMPLETE")
+                changed = True
+        return changed
 
     def replan(self):
         active_robot_states = {}
@@ -276,7 +272,6 @@ class Planner:
             return
 
         paths = self.ica_planner(active_robot_states, active_tasks, self.path_database)
-        print(f"ICA {', '.join(dict.fromkeys(self.kb.symptoms))} {paths}")
 
         updates = []
         for robot_id, state in active_robot_states.items():
@@ -331,7 +326,7 @@ class WMS:
 
     Devices return a status dictionary from getStatus() and True or False from
     handle(request) to accept or reject a route. The safety monitor reports
-    deviations as a list of robot IDs. ICA receives each task's pickup, goal
+    whether replanning is required and why. ICA receives each task's pickup, goal
     and picked_up flag and returns one remaining route per active robot.
     """
 
